@@ -1,0 +1,4 @@
+pysqlite3
+pandas
+langchain_openrouter
+langchain_core

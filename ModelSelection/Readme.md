@@ -196,3 +196,74 @@ This approach helps us identify the model that offers the best balance of accura
 ![alt text](images/ShortlistedModels.png)
 
 Now we need to implement custom model evals.
+
+## Custom Evals
+1. The dataset
+2. Filter and load the Database
+3. Extract the schema
+4. Build the golden dataset
+5. Validate the golden dataset
+6. Store the golden dataset in csv format
+7. Check the flow
+8. Pick candidate models
+9. Build the evaluator
+10. Build the orchestrator
+11. Run all the models
+12. Make the decision
+
+
+When validating the model instead of writing seperate APIs for every single model
+we have use **"openrouter"** it provides unified interface for LLMs.
+
+## How the evaluator compares results
+
+[evaluator.py](evaluator.py) compares the **result data** produced by the model with the result data from the golden SQL query. It does not compare SQL text, column names, or generated SQL syntax.
+
+1. `evaluate_one(gold_df, generated_df, order_sensitive)` is the main entry point used by [main.py](main.py). It returns `sql_error` when SQL could not be executed, `match` when the result data matches, or `mismatch` when it does not.
+2. `_canon_cell()` normalizes each value before comparison. Numbers such as `24395` and `24395.0` are treated as the same numeric value, floating-point values are rounded to reduce float noise, strings are trimmed, booleans are identified separately, and missing values are represented as `∅`.
+3. When the gold and generated results have the same number of columns, `compare_dataframes()` compares every row and value. `_rows_as_tuples()` preserves column position, but ignores column names.
+4. When the column counts differ by exactly one, the evaluator allows a limited flexible-column comparison. For example, a result containing only the batter name can match one containing the batter name and the run count. The evaluator converts each row into a set of values and requires every smaller-result row to be contained within the corresponding larger-result row.
+5. By default, row order is ignored. This is appropriate for queries that do not guarantee an ordering. If `order_sensitive=True`, as configured in the golden dataset, row order must match exactly.
+6. The total row count must match in every comparison. A result with the right values but extra or missing rows is therefore marked as a mismatch.
+
+This is intentionally an **execution-accuracy** check: if different SQL produces the same correct result data, it is considered correct.
+
+## Project file structure
+
+```text
+ModelSelection/
+├── [db.py](db.py)
+├── [schema_extractor.py](schema_extractor.py)
+├── [golden_dataset_generator.py](golden_dataset_generator.py)
+├── [make_golden_dataset.py](make_golden_dataset.py)
+├── [evaluator.py](evaluator.py)
+├── [main.py](main.py)
+├── [model_openrouter_slug.py](model_openrouter_slug.py)
+├── [first_test.py](first_test.py)
+├── [ipl_2021_2024.db](ipl_2021_2024.db)
+├── [schema.sql](schema.sql)
+├── [golden_hard.csv](golden_hard.csv)
+├── dataset/
+│   ├── [matches.csv](dataset/matches.csv)
+│   └── [deliveries.csv](dataset/deliveries.csv)
+└── images/
+    ├── [Leaderboard.png](images/Leaderboard.png)
+    ├── [ShortlistedModels.png](images/ShortlistedModels.png)
+    └── [image.png](images/image.png)
+```
+
+### File purposes
+
+- [db.py](db.py) builds the SQLite database from the IPL match and delivery CSV files and limits the data to seasons 2021–2024.
+- [schema_extractor.py](schema_extractor.py) extracts the database schema and sample data, then writes the table definitions to [schema.sql](schema.sql) for model prompts.
+- [golden_dataset_generator.py](golden_dataset_generator.py) defines the hard text-to-SQL questions and their reference SQL queries.
+- [make_golden_dataset.py](make_golden_dataset.py) executes the reference queries and stores the questions, SQL, expected results, difficulty, and row-order settings in [golden_hard.csv](golden_hard.csv).
+- [evaluator.py](evaluator.py) normalizes and compares generated result DataFrames against the golden result DataFrames.
+- [main.py](main.py) is the evaluation orchestrator. It loads the schema and golden dataset, generates SQL through OpenRouter, executes it in SQLite, runs the evaluator, and writes detailed scores to `eval_results.csv`.
+- [model_openrouter_slug.py](model_openrouter_slug.py) lists the candidate model display names and OpenRouter model slugs used by the evaluation.
+- [first_test.py](first_test.py) is a minimal smoke test that sends one question to one model and prints the raw SQL response.
+- [ipl_2021_2024.db](ipl_2021_2024.db) is the filtered SQLite database containing the `matches` and `deliveries` tables.
+- [schema.sql](schema.sql) contains the SQLite table definitions supplied to text-to-SQL models.
+- [golden_hard.csv](golden_hard.csv) is the generated benchmark dataset containing hard and brutal evaluation questions and expected result data.
+- [matches.csv](dataset/matches.csv) contains match-level cricket data, and [deliveries.csv](dataset/deliveries.csv) contains ball-by-ball delivery data.
+- [Leaderboard.png](images/Leaderboard.png), [ShortlistedModels.png](images/ShortlistedModels.png), and [image.png](images/image.png) are supporting images used in this README.
