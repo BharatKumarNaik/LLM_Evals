@@ -1,0 +1,217 @@
+# RAG Application Evals Example
+
+3 Levels of evaluation will be performed in this example:
+
+- Component Level
+- Pipeline
+- Application / System
+
+![image.png](ReadmeImages/RAG%20Application%20Evals%20Example/image.png)
+
+![image.png](ReadmeImages/RAG%20Application%20Evals%20Example/image%201.png)
+
+### Component Level:
+
+Retriever Matrics:
+
+- Recall - shows how many correct document I was able to retrieve out off all correct docs.
+- Precision- shows how many correct docs I was able to retrieve out off all retrieved docs.
+
+> 
+> 
+> - Hybrid Search → Focuses on finding more relevant documents (Recall).
+> - Reranking → Focuses on selecting the most relevant documents (Precision).
+
+Generator Metrics:
+
+- Faithfulness - Whether the generated answer is based on retrieved docs or not.
+- Answer Relevancy - whether answer is relevant or not with respect to given question.
+- Citation, reference - free
+
+Note: in this example generator will be tested independently without retriever (by feeding relevant documents manually, that make the component level evals)
+
+### Pipeline Level:
+
+Once component level evals are done, we perform Pipeline Level evals using “RAG Triads”.
+
+ Triads are:
+
+- Context Relevance: to understand the relevance between retrieved context and the question.
+- Faithfulness: Whether the generated answer is in relevance with retrieved context or not.
+- Answer Relevancy: Whether the generated answer is relevant to the question or not.
+
+```mermaid
+
+flowchart TB
+    Q["Question"]
+    C["Retrieved Context"]
+    A["Generated Answer"]
+
+    Q -->|"Context Relevance"| C
+    C -->|"Faithfulness"| A
+    A -->|"Answer Relevancy"| Q
+
+    linkStyle 0 stroke:#2563eb,stroke-width:2px
+    linkStyle 1 stroke:#16a34a,stroke-width:2px
+    linkStyle 2 stroke:#d97706,stroke-width:2px
+
+```
+
+### Application Level:
+
+- Correctness: generated answer v/s golden dataset answer (actual truth)
+- Completeness: Covers everything needed or not. ( no partial output)
+- Style: Tone rubric ( like generator (summarisers) must have a teaching tone)
+- Safety: Toxic, Personal Identifiable Information or not, Jailbreak (can our app be used for other out of score purpose, like making our model write programming codes instead of answering questions on top of the docs)
+- Operations: Latency, Cost, Tokens.
+
+### Regression Testing:
+
+At first we set a threshold on all of these application metrics before it goes live. 
+Once it goes live, we test the latest/new versions with the existing version’s metrics and check whether if it’s improved version or not. and Only deploy if it’s improved.
+
+(Here we just compare V1 against V2)
+
+using DeepEval we can also run multiple experiments, (setting different temp, context, etc.) just like ML Flow. 
+
+#### Online - Monitor in Production:
+
+(LangSmith can be used of this)
+
+reference free (no golden dataset), Sampled Traffic (realtime data)
+
+- Captured: Latency, Cost, Reaction to answer, Escalations etc,
+- Computed LLM - judge: Faithfulness, Relevance on a sample.
+- Drift: Overtime if the software’s score/performance is dropping or not.
+
+### Precision and Recall Evaluation:
+
+These metrics are reference based evaluations, which require correct answer to be available to check if retrieved contexts are right or not. ( Golden Dataset)
+
+At first for these metrics Golden Dataset was generated as
+
+| Question | Chunk ID |
+| --- | --- |
+| What is Retriever? | 72, 120,110,100 |
+| What is Generator? | 100,121,99 |
+
+Note: Golden Dataset shows all the relevant chunks in our docs.
+
+Traditionally, golden datasets are created manually by checking individual document chunks and identifying which chunks are relevant to a particular question.
+
+This process is very resource-intensive. Also, changing the chunk size or other chunking parameters in the vector database will change the chunk IDs. As a result, the golden dataset needs to be updated whenever the chunking strategy changes.
+
+To avoid this manual rework, we create a golden dataset using **Ideal Answers instead of Chunk IDs**.
+
+| Question | Idle Answer |
+| --- | --- |
+| What is Retriever? | The component that searches the vector database or knowledge base and retrieves relevant document chunks based on the user's query. |
+| What is Generator? | The LLM component that takes the user's query and retrieved context to generate a contextually relevant answer. |
+
+**Note:** Instead of storing chunk IDs, we store the ideal answers that represent the expected information available in the documents/vector database.
+
+We then use an **LLM as a Judge** to evaluate the retrieved chunks against these ideal answers and calculate Recall and Precision.
+
+### **2. Recall Calculation**
+
+Recall measures how many of the expected relevant contexts were successfully retrieved.
+
+**Steps:**
+
+1. First, the LLM is given the Ideal Answer and asked to break it down into multiple individual pointers/contexts.
+2. Next, the LLM compares each retrieved chunk against these pointers.
+3. If a retrieved chunk contains information matching any of the expected pointers, that pointer is considered retrieved.
+4. The same classification is performed across all retrieved chunks.
+5. Finally, Recall is calculated by dividing the number of retrieved pointers by the total number of expected pointers.
+
+**Formula:**
+
+$$
+ Recall = \frac{\text{Retrieved Relevant Pointers}}{\text{Total Expected Pointers}}
+$$
+
+### **3. Precision Calculation**
+
+Precision measures how much of the retrieved information is actually relevant to the user's question.
+
+**Steps:**
+
+1. First, the LLM is given the Ideal Answer and asked to break it down into multiple individual pointers/contexts (the same pointers generated during Recall evaluation can be reused).
+2. Next, the LLM evaluates each retrieved chunk against the expected pointers.
+3. If a retrieved chunk contains information matching at least one expected pointer, it is classified as **Relevant**.
+4. If a retrieved chunk does not contain any relevant information from the expected pointers, it is classified as **Noise (Irrelevant)**.
+5. The same classification is performed across all retrieved chunks.
+6. Finally, Precision is calculated by dividing the number of relevant retrieved chunks by the total number of retrieved chunks.
+
+**Formula:**
+
+$$
+Precision = \frac{\text{Relevant Retrieved Chunks}}{\text{Total Retrieved Chunks}}
+$$
+
+Problem with this method
+
+| Retrieved Chunk ID | Relevant or Not |
+| --- | --- |
+| 78 | Yes |
+| 110 | Yes |
+| 111 | No |
+| 114 | No |
+| 120 | No |
+
+| Retrieved Chunk ID | Relevant or Not |
+| --- | --- |
+| 111 | No |
+| 114 | No |
+| 120 | No |
+| 78 | Yes |
+| 110 | Yes |
+
+Between these two first retriever is better then the second one, as in the first retriever ranking is more accurate. But precision will not be able to identify this as it will compute both as 2/5.
+
+DeepEval computes this precision is slightly different way, which gives it the ability to be aware of ranks.
+
+it’s calculated as 
+
+| Retrieved Chunk ID | Relevant or Not |  |
+| --- | --- | --- |
+| 78 | Yes | 1/1 = 1 |
+| 110 | Yes | 2/2 = 1 |
+| 111 | No | 2/3 = 0.666 |
+| 114 | No | 2/4 = 0.5 |
+| 120 | No | 2/5 = 0.4 |
+| Result = | Average =  | 0.7132 |
+
+| Retrieved Chunk ID | Relevant or Not |  |
+| --- | --- | --- |
+| 111 | No | 0/1 = 0 |
+| 114 | No | 0/2 = 0 |
+| 120 | No | 0/3 = 0 |
+| 78 | Yes | 1/ 4 = 0.25 |
+| 110 | Yes | 2/5 = 0.4 |
+| Result =  | Average =  | 0.13 |
+
+This precision calculation helps is identifying the better retriever.
+
+Compute this for every retrieved chunk.
+
+$$
+P@k = \frac{\text{Relevant chunks up to position }k}{k}
+$$
+
+then take the average of it to get the final precision.
+
+### Golden Dataset Creation Methods for Retriever Eval
+
+- Hand Authored (Complete Manual)
+- LLM assisted drafting and human review
+</br> Ref: [retriever_goldens.json](goldens/retriever_goldens.json)
+- DeepEval synthesiser and human review
+</br> **Ref:** [goldens_generator.py](goldens/goldens_generator.py)
+and [DeepEval Golden Dataset](goldens/retriever_deepeval_goldens.json)
+- Production log mining
+
+#### References:
+[Re-Ranker](src/reranker.py) and [Retriever](src/retriever.py)
+
+[Eval-Retriever](evals/eval_retriever.py)
